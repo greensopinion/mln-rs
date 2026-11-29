@@ -6,7 +6,6 @@ use mln_engine::map::MapMode;
 use mln_engine::storage::Response;
 
 use super::host::Host;
-use crate::support::wait;
 
 const URL: &str = "https://example.test/line.geojson";
 
@@ -33,14 +32,6 @@ fn line() -> Response {
     response
 }
 
-/// Whether the map's style has the data of its source "line".
-fn has_data(host: &Host) -> bool {
-    wait(
-        host.map
-            .with_core(|map| map.style().source("line").is_some_and(|source| source.data().description().is_some())),
-    )
-}
-
 /// A style that changes only a feature-dependent color lays the tiles there
 /// are out again, also when a frame renders before the source has the new
 /// style's data.
@@ -56,9 +47,7 @@ fn a_new_style_lays_out_the_tiles_its_source_keeps() {
             host.frame();
         }
         host.network.answer(URL, line());
-        while !has_data(&host) {
-            std::thread::yield_now();
-        }
+        host.wait_for_data("line");
         host.command(host.map.request_repaint());
         host.settle();
         assert_eq!(host.pixel(32, 32), BLUE, "frame before data: {frame_before_data}");

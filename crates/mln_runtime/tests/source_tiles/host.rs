@@ -245,6 +245,22 @@ impl Host {
         actions
     }
 
+    /// Waits until the map's style has the data of its source `id`.
+    pub(crate) fn wait_for_data(&self, id: &str) {
+        let deadline = Instant::now() + DEADLINE;
+        loop {
+            let source_id = id.to_owned();
+            let described = wait(self.map.with_core(move |map| {
+                map.style().source(&source_id).is_some_and(|source| source.data().description().is_some())
+            }));
+            if described {
+                return;
+            }
+            assert!(Instant::now() < deadline, "waited in vain for the data of source {id}");
+            std::thread::yield_now();
+        }
+    }
+
     /// The RGBA pixel at `x`, `y` of the last frame.
     pub(crate) fn pixel(&self, x: usize, y: usize) -> [u8; 4] {
         let image = wait(self.session.read_texture());
