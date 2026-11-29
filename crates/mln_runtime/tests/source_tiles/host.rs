@@ -245,6 +245,13 @@ impl Host {
         actions
     }
 
+    /// The RGBA pixel at `x`, `y` of the last frame.
+    pub(crate) fn pixel(&self, x: usize, y: usize) -> [u8; 4] {
+        let image = wait(self.session.read_texture());
+        let start = (y * image.size.width as usize + x) * 4;
+        image.data[start..start + 4].try_into().unwrap()
+    }
+
     /// How many features of `source`, or of its source layer `layer`, the
     /// map loaded.
     pub(crate) fn features(&self, source: &str, layer: Option<&str>) -> usize {
