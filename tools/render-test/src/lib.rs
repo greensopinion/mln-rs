@@ -15,6 +15,7 @@ pub mod manifest;
 pub mod map;
 pub mod operations;
 pub mod options;
+pub mod padding;
 mod report;
 mod runner;
 pub mod test_map;
