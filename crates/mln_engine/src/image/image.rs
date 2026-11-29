@@ -147,7 +147,7 @@ mod fixture_tests {
     }
 
     // Not in the C++ suite: the lossless DEM tiles of the render tests
-    // (cache-style.db `http://tiles/{z}-{x}-{y}.ocean.webp`, VP8L) decode
+    // (`tiles/{z}-{x}-{y}.ocean.webp`, VP8L) decode
     // to their full size, opaque.
     #[test]
     fn webp_lossless_dem_tile() {

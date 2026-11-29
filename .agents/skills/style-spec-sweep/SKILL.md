@@ -32,11 +32,10 @@ meaning can change while its name stays the same.
 - `crates/mln_builtins/src/layers/<type>/` (each type's render layer, bucket and
   layout; symbol's placement too) and `crates/mln_engine/src/text/`,
   `placement/`: where the properties are drawn.
-- `tools/render-test/testdata/metrics/integration/`: the render and query tests,
-  from MapLibre Native plus the GL JS tests ported since.
-  `tools/render-test/ignores/*.json` and
-  `tools/render-test/testdata/metrics/ignores/*.json` list the tests that fail,
-  with the reasons. `tools/expression-test` holds the expression tests.
+- `tools/render-test/testdata/`: the render and query tests: the style spec's
+  shared suite in `style-spec/`, and mln-rs's own in `mln-rs/`.
+  `tools/render-test/ignores/*.json` list the tests that fail, with the reasons.
+  `tools/expression-test` holds the expression tests.
 
 ## What to look for
 

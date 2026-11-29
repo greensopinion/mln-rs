@@ -2946,7 +2946,6 @@ dependencies = [
 name = "mln-rs-render-test"
 version = "0.0.20"
 dependencies = [
- "fastrand",
  "geojson",
  "log",
  "mln-rs-builtins",
@@ -2958,10 +2957,12 @@ dependencies = [
  "mln-rs-style",
  "mln-rs-wire",
  "parking_lot",
+ "percent-encoding",
  "regex",
  "serde",
  "serde_json",
  "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
