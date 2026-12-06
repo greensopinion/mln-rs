@@ -4,8 +4,20 @@ use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags};
 
-use super::{Begin, DbResult, OfflineDatabase, exec};
+use super::{Begin, DbResult, OfflineDatabase, Table, exec};
 use crate::storage::offline_schema::OFFLINE_DATABASE_SCHEMA;
+
+/// Creates the indexes that the ambient cache's size is summed from: one
+/// on each table of copies, on [`Table::size_expression`]. SQLite reads the
+/// sum from an index only while the index has the sum's expression, so a
+/// change of the expression needs a schema version that creates them again.
+fn create_size_indexes(db: &Connection) -> rusqlite::Result<()> {
+    for table in [Table::Tiles, Table::Resources] {
+        let (name, expression) = (table.name(), table.size_expression());
+        exec(db, &format!("CREATE INDEX {name}_size ON {name} ({expression})"))?;
+    }
+    Ok(())
+}
 
 impl OfflineDatabase {
     pub(super) fn initialize(&mut self) -> DbResult<()> {
@@ -32,7 +44,7 @@ impl OfflineDatabase {
                 self.create_schema()?;
                 Ok(())
             }
-            2..=6 => {
+            2..=7 => {
                 if user_version == 2 {
                     self.migrate_to_version3()?;
                 }
@@ -43,7 +55,10 @@ impl OfflineDatabase {
                 if user_version <= 5 {
                     self.migrate_to_version6()?;
                 }
-                // 6: Happy path; we're done
+                if user_version <= 6 {
+                    self.migrate_to_version7()?;
+                }
+                // 7: Happy path; we're done
                 Ok(())
             }
             _ => {
@@ -73,7 +88,8 @@ impl OfflineDatabase {
         self.with_transaction(Begin::Deferred, |this| {
             let db = this.db()?;
             exec(db, OFFLINE_DATABASE_SCHEMA)?;
-            exec(db, "PRAGMA user_version = 6")?;
+            create_size_indexes(db)?;
+            exec(db, "PRAGMA user_version = 7")?;
             Ok(())
         })
     }
@@ -103,6 +119,16 @@ impl OfflineDatabase {
             exec(db, "ALTER TABLE resources ADD COLUMN must_revalidate INTEGER NOT NULL DEFAULT 0")?;
             exec(db, "ALTER TABLE tiles ADD COLUMN must_revalidate INTEGER NOT NULL DEFAULT 0")?;
             exec(db, "PRAGMA user_version = 6")?;
+            Ok(())
+        })
+    }
+
+    fn migrate_to_version7(&mut self) -> DbResult<()> {
+        self.check_flags()?;
+        self.with_transaction(Begin::Deferred, |this| {
+            let db = this.db()?;
+            create_size_indexes(db)?;
+            exec(db, "PRAGMA user_version = 7")?;
             Ok(())
         })
     }

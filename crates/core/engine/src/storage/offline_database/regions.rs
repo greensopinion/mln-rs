@@ -139,7 +139,7 @@ impl OfflineDatabase {
         }
 
         let result = (|| -> DbResult<OfflineRegions> {
-            // A sideloaded database has the main database's version, 6.
+            // A sideloaded database has the main database's version, 7.
             let side_user_version = self.pragma_i64("PRAGMA side.user_version")?;
             let main_user_version = self.pragma_i64("PRAGMA user_version")?;
             if side_user_version != main_user_version {
