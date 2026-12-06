@@ -413,6 +413,38 @@ impl Table {
         }
     }
 
+    /// The columns whose lengths a copy adds to the ambient cache's size,
+    /// apart from `accessed`.
+    fn size_columns(self) -> &'static [&'static str] {
+        match self {
+            Table::Tiles => &[
+                "data",
+                "id",
+                "url_template",
+                "pixel_ratio",
+                "x",
+                "y",
+                "z",
+                "expires",
+                "modified",
+                "etag",
+                "compressed",
+                "must_revalidate",
+            ],
+            Table::Resources => {
+                &["data", "id", "url", "kind", "expires", "modified", "etag", "compressed", "must_revalidate"]
+            }
+        }
+    }
+
+    /// What a copy adds to the ambient cache's size, apart from its
+    /// `accessed` time. A cache hit writes that time, so an index on this
+    /// expression stays as it is when a copy is read.
+    fn size_expression(self) -> String {
+        let terms: Vec<_> = self.size_columns().iter().map(|column| format!("IFNULL(LENGTH({column}), 0)")).collect();
+        terms.join(" + ")
+    }
+
     /// The table that links the copies to the regions that hold them, and
     /// its column for a copy's id.
     fn regions(self) -> (&'static str, &'static str) {
@@ -421,6 +453,31 @@ impl Table {
             Table::Resources => ("region_resources", "resource_id"),
         }
     }
+}
+
+/// The length of an `accessed` time as text: its seconds have ten digits
+/// until the year 2286.
+const ACCESSED_LENGTH: u32 = 10;
+
+/// The query for the size of the ambient cache's copies: the lengths of
+/// their columns.
+pub(crate) fn ambient_cache_size_sql() -> String {
+    let sizes: Vec<_> = [Table::Tiles, Table::Resources]
+        .into_iter()
+        .map(|table| {
+            let (regions, id) = table.regions();
+            format!(
+                "SELECT SUM({expression} + {ACCESSED_LENGTH}) AS size \
+                 FROM {name} \
+                 LEFT JOIN {regions} \
+                 ON {id} = {name}.id \
+                 WHERE {id} IS NULL",
+                expression = table.size_expression(),
+                name = table.name(),
+            )
+        })
+        .collect();
+    format!("SELECT SUM(size) FROM ({})", sizes.join(" UNION ALL "))
 }
 
 /// Where the database stores a resource's copy: a tile by its tileset and
