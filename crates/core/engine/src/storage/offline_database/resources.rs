@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use rusqlite::{Row, params};
 
-use super::{Begin, DatabaseError, DbResult, MAX_PENDING_ACCESSED, OfflineDatabase, Stored, ambient_cache_size_sql};
+use super::{AMBIENT_CACHE_SIZE_SQL, Begin, DatabaseError, DbResult, MAX_PENDING_ACCESSED, OfflineDatabase, Stored};
 use crate::log_target;
 use crate::storage::chrono::{Timestamp, now};
 use crate::storage::compression::{compress, decompress};
@@ -44,6 +44,11 @@ impl DatabaseSizeChangeStats {
         let mut stats = DatabaseSizeChangeStats { page_size, page_count, initial_size: 0 };
         stats.initial_size = stats.size(page_count, freelist_count);
         Ok(stats)
+    }
+
+    /// The bytes of the pages currently in use in `db`.
+    pub(super) fn used_bytes(db: &mut OfflineDatabase) -> DbResult<u64> {
+        Ok(Self::new(db)?.initial_size as u64)
     }
 
     /// Returns difference between current database size and database size at
@@ -276,7 +281,12 @@ impl OfflineDatabase {
         };
         let size = data.len() as u64;
 
-        let stats = if evict {
+        // A renewal only updates caching headers on an existing row and adds
+        // no payload bytes, so it does not trigger eviction or size scanning.
+        let stats = if evict && !renews {
+            // Initialize the tracked size (and any missing covering indexes)
+            // before `stats` snapshots page counts.
+            self.ambient_cache_size()?;
             let stats = DatabaseSizeChangeStats::new(self)?;
             if !self.evict(size, &stats, true)? {
                 tracing::info!(target: log_target::DATABASE, "Unable to make space for entry");
@@ -402,6 +412,7 @@ impl OfflineDatabase {
             self.check_flags()?;
             // The deleted rows' ids may be reused.
             self.discard_pending_accessed();
+            self.current_ambient_cache_size = None;
 
             self.execute(
                 "DELETE FROM tiles \
@@ -418,6 +429,7 @@ impl OfflineDatabase {
                  )",
                 [],
             )?;
+            self.current_ambient_cache_size = Some(0);
 
             if self.autopack {
                 self.vacuum()?;
@@ -521,11 +533,12 @@ impl OfflineDatabase {
 
     /// The size of the ambient cache's rows, which it reads once and then
     /// keeps up to date.
-    fn ambient_cache_size(&mut self) -> DbResult<u64> {
+    pub(super) fn ambient_cache_size(&mut self) -> DbResult<u64> {
         if let Some(size) = self.current_ambient_cache_size {
             return Ok(size);
         }
-        let size = self.query_row(&ambient_cache_size_sql(), [], |row| Ok(row.get::<_, Option<i64>>(0)?))?;
+        self.ensure_size_indexes()?;
+        let size = self.query_row(AMBIENT_CACHE_SIZE_SQL, [], |row| Ok(row.get::<_, Option<i64>>(0)?))?;
         let size = size.flatten().unwrap_or(0) as u64;
         self.current_ambient_cache_size = Some(size);
         Ok(size)
@@ -537,6 +550,16 @@ impl OfflineDatabase {
         let previous_maximum_ambient_cache_size = self.maximum_ambient_cache_size;
 
         let result = (|| -> DbResult<()> {
+            // The ambient cache is a subset of the database's in-use pages; if
+            // the whole database already fits under `size`, no eviction is
+            // needed and computing the ambient size can wait until a write.
+            if self.current_ambient_cache_size.is_none()
+                && size > 0
+                && DatabaseSizeChangeStats::used_bytes(self)? <= size
+            {
+                self.maximum_ambient_cache_size = size;
+                return Ok(());
+            }
             let current = self.ambient_cache_size()?;
             self.maximum_ambient_cache_size = size;
             if current > size {

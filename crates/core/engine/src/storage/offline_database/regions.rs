@@ -139,7 +139,7 @@ impl OfflineDatabase {
         }
 
         let result = (|| -> DbResult<OfflineRegions> {
-            // A sideloaded database has the main database's version, 7.
+            // A sideloaded database has the main database's version, 6.
             let side_user_version = self.pragma_i64("PRAGMA side.user_version")?;
             let main_user_version = self.pragma_i64("PRAGMA user_version")?;
             if side_user_version != main_user_version {
@@ -195,6 +195,11 @@ impl OfflineDatabase {
             self.flush_accessed();
 
             self.execute("DELETE FROM regions WHERE id = ?", params![region.id])?;
+
+            // Unshared copies of the deleted region now belong to the ambient
+            // cache, so recompute its size before snapshotting page counts.
+            self.current_ambient_cache_size = None;
+            self.ambient_cache_size()?;
 
             let stats = DatabaseSizeChangeStats::new(self)?;
             self.evict(0, &stats, false)?;
