@@ -16,7 +16,7 @@ use crate::storage::offline::{
     OfflineGeometryRegionDefinition, OfflineRegion, OfflineRegionDefinition, OfflineRegionExpiry,
     OfflineRegionMetadata, OfflineRegionStatus, OfflineTilePyramidRegionDefinition,
 };
-use crate::storage::offline_database::OfflineDatabase;
+use crate::storage::offline_database::{OfflineDatabase, ambient_cache_size_sql};
 use crate::storage::resource::{Kind, LoadingMethod, Resource, TileData, TileFormat};
 use crate::storage::response::{Caching, Data, Reason, ResourceError, Response};
 
@@ -110,6 +110,17 @@ fn assert_current_schema(path: &str, case: &str) {
     assert_eq!(tiles.split(' ').collect::<Vec<_>>(), columns(path, "tiles"), "{case}");
     let resources = "id url kind expires modified etag data compressed accessed must_revalidate";
     assert_eq!(resources.split(' ').collect::<Vec<_>>(), columns(path, "resources"), "{case}");
+    assert_eq!("resources_size_1 tiles_size_1", size_indexes(path), "{case}");
+}
+
+/// The names of the indexes that the ambient cache's size is read from, in
+/// the database at `path`.
+fn size_indexes(path: &str) -> String {
+    query(
+        path,
+        "SELECT IFNULL(GROUP_CONCAT(name, ' '), '') FROM \
+         (SELECT name FROM sqlite_master WHERE type = 'index' AND name GLOB '*_size_*' ORDER BY name)",
+    )
 }
 
 /// Checks that `db` stores and returns a style and a tile.
@@ -371,6 +382,75 @@ fn the_ambient_cache_evicts_the_least_recently_used() {
         assert!(db.get(&resource).is_some(), "{i}");
     }
     assert_eq!(None, db.get(&style("http://example.com/1")));
+}
+
+/// The size of the ambient cache's copies, summed from every column of
+/// every row.
+const SIZE_OF_EVERY_ROW: &str = "SELECT SUM(size) FROM ( \
+       SELECT IFNULL(LENGTH(data), 0) + LENGTH(id) + LENGTH(url_template) + LENGTH(pixel_ratio) + LENGTH(x) + LENGTH(y) \
+              + LENGTH(z) + IFNULL(LENGTH(expires), 0) + IFNULL(LENGTH(modified), 0) + IFNULL(LENGTH(etag), 0) \
+              + LENGTH(compressed) + LENGTH(accessed) + LENGTH(must_revalidate) AS size \
+       FROM tiles WHERE id NOT IN (SELECT tile_id FROM region_tiles) \
+     UNION ALL \
+       SELECT IFNULL(LENGTH(data), 0) + LENGTH(id) + LENGTH(url) + LENGTH(kind) + IFNULL(LENGTH(expires), 0) \
+              + IFNULL(LENGTH(modified), 0) + IFNULL(LENGTH(etag), 0) + LENGTH(compressed) + LENGTH(accessed) \
+              + LENGTH(must_revalidate) AS size \
+       FROM resources WHERE id NOT IN (SELECT resource_id FROM region_resources) \
+     )";
+
+/// How SQLite reads each table of the query `sql` in the database at `path`.
+fn query_plan(path: &str, sql: &str) -> Vec<String> {
+    let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let mut statement = connection.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+    statement.query_map([], |row| row.get("detail")).unwrap().collect::<Result<_, _>>().unwrap()
+}
+
+#[test]
+fn the_ambient_caches_size_is_read_from_indexes_not_from_every_copy() {
+    let path = temp_path("offline.db");
+    {
+        let mut db = OfflineDatabase::new(&*path);
+        let region = region(&mut db, &world());
+        for i in 0..20 {
+            let response = with_data(incompressible(1024 + i));
+            db.put(&style(&format!("https://example.com/style/{i}")), &response);
+            db.put(&tile("https://example.com/{z}/{x}/{y}", i as i32, 0, 10), &response);
+        }
+        let mut expiring = with_data(bytes("expiring"));
+        expiring.caching.expires = Some(now());
+        expiring.etag = Some("etag".to_owned());
+        db.put(&tile("https://example.com/{z}/{x}/{y}", 0, 1, 10), &expiring);
+        db.put(&style("https://example.com/no-content"), &no_content());
+        db.put_region_resource(region.id, &style("https://example.com/region"), &with_data(incompressible(4096)));
+        db.put_region_resource(region.id, &tile("https://example.com/{z}/{x}/{y}", 0, 2, 10), &expiring);
+    }
+    drop(OfflineDatabase::new(&*path));
+
+    let size = ambient_cache_size_sql();
+    let plan = query_plan(&path, &size);
+    for index in ["tiles_size_1", "resources_size_1"] {
+        let scan = format!("USING COVERING INDEX {index}");
+        assert!(plan.iter().any(|detail| detail.ends_with(&scan)), "{index}: {plan:#?}");
+    }
+    assert_eq!(query::<i64>(&path, SIZE_OF_EVERY_ROW), query::<i64>(&path, &size));
+    assert!(query::<i64>(&path, &size) > 20 * 2 * 1024);
+}
+
+#[test]
+fn size_indexes_of_another_version_are_replaced() {
+    let path = temp_path("offline.db");
+    drop(OfflineDatabase::new(&*path));
+    sql(
+        &path,
+        "DROP INDEX tiles_size_1; \
+         CREATE INDEX tiles_size_0 ON tiles (LENGTH(data)); \
+         CREATE INDEX resources_size_2 ON resources (LENGTH(data) + LENGTH(accessed))",
+    );
+
+    let mut db = OfflineDatabase::new(&*path);
+    assert_usable(&mut db);
+    drop(db);
+    assert_current_schema(&path, "indexes of versions 0 and 2");
 }
 
 #[test]

@@ -4,8 +4,18 @@ use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags};
 
-use super::{Begin, DbResult, OfflineDatabase, exec};
+use super::{Begin, DbResult, OfflineDatabase, Table, exec};
 use crate::storage::offline_schema::OFFLINE_DATABASE_SCHEMA;
+
+/// The version of [`Table::size_expression`]. SQLite reads a sum from an
+/// index only when the index has the sum's expression, so a change of the
+/// expression takes a new version, and with it new index names.
+const SIZE_INDEX_VERSION: u32 = 1;
+
+/// The name of the index on `table`'s [`Table::size_expression`].
+fn size_index(table: Table) -> String {
+    format!("{}_size_{SIZE_INDEX_VERSION}", table.name())
+}
 
 impl OfflineDatabase {
     pub(super) fn initialize(&mut self) -> DbResult<()> {
@@ -30,7 +40,6 @@ impl OfflineDatabase {
                 // old table if it exists.
                 self.remove_old_cache_table()?;
                 self.create_schema()?;
-                Ok(())
             }
             2..=6 => {
                 if user_version == 2 {
@@ -44,14 +53,52 @@ impl OfflineDatabase {
                     self.migrate_to_version6()?;
                 }
                 // 6: Happy path; we're done
-                Ok(())
             }
             _ => {
                 // Downgrade: delete the database and try to reinitialize.
                 self.remove_existing()?;
-                self.initialize()
+                return self.initialize();
             }
         }
+        self.update_size_indexes()
+    }
+
+    /// Creates the indexes that the ambient cache's size is read from, and
+    /// drops those of another version of the size's expression.
+    ///
+    /// They are no part of the schema version: a database of this version
+    /// without them, as an earlier release wrote, gains them here, and that
+    /// release still opens a database that has them.
+    fn update_size_indexes(&mut self) -> DbResult<()> {
+        let mut current = [Table::Tiles, Table::Resources].map(size_index);
+        current.sort_unstable();
+        let existing = self.size_indexes()?;
+        if existing == current {
+            return Ok(());
+        }
+        self.with_transaction(Begin::Immediate, |this| {
+            let db = this.db()?;
+            for stale in existing.iter().filter(|name| !current.contains(name)) {
+                exec(db, &format!("DROP INDEX IF EXISTS \"{}\"", stale.replace('"', "\"\"")))?;
+            }
+            for table in [Table::Tiles, Table::Resources] {
+                let index = size_index(table);
+                let (name, expression) = (table.name(), table.size_expression());
+                exec(db, &format!("CREATE INDEX IF NOT EXISTS {index} ON {name} ({expression})"))?;
+            }
+            Ok(())
+        })
+    }
+
+    /// The names of the database's size indexes of any version, sorted.
+    fn size_indexes(&mut self) -> DbResult<Vec<String>> {
+        let mut statement = self.db()?.prepare(
+            "SELECT name FROM sqlite_master \
+             WHERE type = 'index' AND (name GLOB 'tiles_size_*' OR name GLOB 'resources_size_*') \
+             ORDER BY name",
+        )?;
+        let names = statement.query_map([], |row| row.get(0))?.collect::<Result<_, _>>()?;
+        Ok(names)
     }
 
     fn remove_old_cache_table(&mut self) -> DbResult<()> {

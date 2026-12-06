@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use rusqlite::{Row, params};
 
-use super::{Begin, DatabaseError, DbResult, MAX_PENDING_ACCESSED, OfflineDatabase, Stored};
+use super::{Begin, DatabaseError, DbResult, MAX_PENDING_ACCESSED, OfflineDatabase, Stored, ambient_cache_size_sql};
 use crate::log_target;
 use crate::storage::chrono::{Timestamp, now};
 use crate::storage::compression::{compress, decompress};
@@ -525,47 +525,7 @@ impl OfflineDatabase {
         if let Some(size) = self.current_ambient_cache_size {
             return Ok(size);
         }
-        let size = self.query_row(
-            "SELECT SUM(data) \
-                 FROM ( \
-                     SELECT SUM(IFNULL(LENGTH(data), 0) \
-                                + IFNULL(LENGTH(id), 0) \
-                                + IFNULL(LENGTH(url_template), 0) \
-                                + IFNULL(LENGTH(pixel_ratio), 0) \
-                                + IFNULL(LENGTH(x), 0) \
-                                + IFNULL(LENGTH(y), 0) \
-                                + IFNULL(LENGTH(z), 0) \
-                                + IFNULL(LENGTH(expires), 0) \
-                                + IFNULL(LENGTH(modified), 0) \
-                                + IFNULL(LENGTH(etag), 0) \
-                                + IFNULL(LENGTH(compressed), 0) \
-                                + IFNULL(LENGTH(accessed), 0) \
-                                + IFNULL(LENGTH(must_revalidate), 0) \
-                                ) as data \
-                     FROM tiles \
-                     LEFT JOIN region_tiles \
-                     ON tile_id = tiles.id \
-                     WHERE tile_id IS NULL \
-                   UNION ALL \
-                     SELECT SUM(IFNULL(LENGTH(data), 0) \
-                                + IFNULL(LENGTH(id), 0) \
-                                + IFNULL(LENGTH(url), 0) \
-                                + IFNULL(LENGTH(kind), 0) \
-                                + IFNULL(LENGTH(expires), 0) \
-                                + IFNULL(LENGTH(modified), 0) \
-                                + IFNULL(LENGTH(etag), 0) \
-                                + IFNULL(LENGTH(compressed), 0) \
-                                + IFNULL(LENGTH(accessed), 0) \
-                                + IFNULL(LENGTH(must_revalidate), 0) \
-                                ) as data \
-                     FROM resources \
-                     LEFT JOIN region_resources \
-                     ON resource_id = resources.id \
-                     WHERE resource_id IS NULL \
-                 ) ",
-            [],
-            |row| Ok(row.get::<_, Option<i64>>(0)?),
-        )?;
+        let size = self.query_row(&ambient_cache_size_sql(), [], |row| Ok(row.get::<_, Option<i64>>(0)?))?;
         let size = size.flatten().unwrap_or(0) as u64;
         self.current_ambient_cache_size = Some(size);
         Ok(size)
