@@ -19,6 +19,21 @@ fn the_backend_passes_the_conformance_checks() {
 }
 
 #[test]
+fn a_binding_that_only_the_arguments_reflect_as_used_is_used() {
+    let buffer = |index, used| Reflected {
+        vertex: true,
+        used,
+        argument: true,
+        index,
+        kind: ReflectedKind::Buffer,
+        buffer_size: 208,
+    };
+    let mut reflected = [buffer(4, false), buffer(5, false), buffer(6, true)];
+    mark_used(&mut reflected, &[buffer(4, true), buffer(5, false), buffer(6, false)]);
+    assert_eq!(reflected, [buffer(4, true), buffer(5, false), buffer(6, true)]);
+}
+
+#[test]
 fn a_backend_rejects_another_backends_ids() {
     let device = Device::new(None).expect("Metal device");
     foreign_ids(&mut MetalGpu::new(&device), &mut MetalGpu::new(&device)).expect("the valid calls");

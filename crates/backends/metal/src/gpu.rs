@@ -1078,7 +1078,24 @@ fn reflected(reflection: &MTLRenderPipelineReflection) -> Vec<Reflected> {
             });
         }
     }
+    mark_used(&mut reflected, &reflected_arguments(reflection));
     reflected
+}
+
+/// Marks as used each of `reflected`, the `MTLBinding`s of a pipeline, that
+/// `arguments`, its `MTLArgument`s, have as used. The GPU of an A9 reflects
+/// every `MTLBinding` as unused and the `MTLArgument`s as they are; a draw
+/// that binds nothing of what its functions read hangs that GPU.
+fn mark_used(reflected: &mut [Reflected], arguments: &[Reflected]) {
+    for binding in reflected {
+        binding.used |= arguments.iter().any(|argument| {
+            argument.used
+                && argument.vertex == binding.vertex
+                && argument.argument == binding.argument
+                && argument.index == binding.index
+                && argument.kind == binding.kind
+        });
+    }
 }
 
 /// [`reflected`] from the `MTLArgument`s of `reflection`.
