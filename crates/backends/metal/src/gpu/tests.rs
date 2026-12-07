@@ -19,7 +19,7 @@ fn the_backend_passes_the_conformance_checks() {
 }
 
 #[test]
-fn a_binding_that_only_the_arguments_reflect_as_used_is_used() {
+fn argument_fallback_triggers_only_when_every_binding_is_unused() {
     let buffer = |index, used| Reflected {
         vertex: true,
         used,
@@ -28,9 +28,9 @@ fn a_binding_that_only_the_arguments_reflect_as_used_is_used() {
         kind: ReflectedKind::Buffer,
         buffer_size: 208,
     };
-    let mut reflected = [buffer(4, false), buffer(5, false), buffer(6, true)];
-    mark_used(&mut reflected, &[buffer(4, true), buffer(5, false), buffer(6, false)]);
-    assert_eq!(reflected, [buffer(4, true), buffer(5, false), buffer(6, true)]);
+    assert!(!needs_argument_fallback(&[]));
+    assert!(needs_argument_fallback(&[buffer(4, false), buffer(5, false)]));
+    assert!(!needs_argument_fallback(&[buffer(4, false), buffer(5, true)]));
 }
 
 #[test]
