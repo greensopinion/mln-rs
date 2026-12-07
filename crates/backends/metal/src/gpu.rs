@@ -1004,9 +1004,9 @@ fn vertex_descriptor(
 
 /// The layouts of the pipeline that [`MetalGpu::reflect`] reflects: each
 /// attribute of `program` in a buffer of its own. A stride is a multiple of
-/// 4 bytes, which the GPUs of the A9 and A10 require of a pipeline: they
-/// reject the 2 bytes of a `Byte2` attribute, such as the line programs'
-/// `offset_normal`.
+/// 4 bytes, which pre-`Apple5` GPUs (`Apple1`–`Apple4`, A7–A11) require of a
+/// pipeline: they reject the 2 bytes of a `Byte2` attribute, such as the
+/// line programs' `offset_normal`.
 fn reflection_layouts(program: &Program) -> Vec<VertexBufferLayout> {
     program
         .locations()
